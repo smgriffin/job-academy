@@ -1,0 +1,206 @@
+// Core domain types for Job Academy
+
+export interface JobDescription {
+  id: string;
+  rawText: string;
+  summary: {
+    extractedTitle: string;
+    extractedCompany: string | null;
+    extractedSeniority: string | null;
+    keyResponsibilities: string[];
+  } | null;
+  userMetadata: {
+    jobTitle: string;
+    industry: string | null;
+    company: string | null;
+    sourceUrl: string | null;
+  };
+  status: 'pending' | 'parsing' | 'parsed' | 'failed' | 'reviewed';
+  extractedSkillIds: string[];
+  addedAt: number;
+  parsedAt: number | null;
+  schemaVersion: number;
+}
+
+export interface Skill {
+  id: string;
+  canonicalName: string;
+  aliases: string[];
+  parentSkillId: string | null;
+  description: string | null;
+  manuallyAdded: boolean;
+  createdAt: number;
+  schemaVersion: number;
+}
+
+export interface SkillMention {
+  id: string;
+  jobDescriptionId: string;
+  skillId: string;
+  originalPhrase: string;
+}
+
+export interface JobTitle {
+  id: string;
+  name: string;
+  industryId: string | null;
+  description: string | null;
+  manuallyAdded: boolean;
+}
+
+export interface Industry {
+  id: string;
+  name: string;
+  description: string | null;
+  manuallyAdded: boolean;
+}
+
+export interface CredentialAttachment {
+  skillId: string;
+  weight: number;
+}
+
+export interface Credential {
+  id: string;
+  name: string;
+  notes: string | null;
+  parentCredentialId: string | null;
+  attachments: CredentialAttachment[];
+  completed: boolean;
+  completedAt: number | null;
+  manuallyAdded: boolean;
+  schemaVersion: number;
+}
+
+export interface SkillExtractionPayload {
+  jobDescriptionId: string;
+  rawSkills: RawSkill[];
+}
+
+export interface SkillMergePayload {
+  // null when this is a brand-new canonical skill rather than a merge
+  // into an existing one.
+  keepId: string | null;
+  newCanonicalName: string;
+  newAliases: string[];
+  phrasesToMerge: string[];
+  // For each phrase: the JD ids that produced it. Carried through from the
+  // extraction phase so accepting the merge can write SkillMention rows
+  // without re-scanning JD text. (Fixes review #10.)
+  phraseSources: Record<string, string[]>;
+}
+
+export interface HierarchyProposalPayload {
+  childName: string;
+  parentName: string;
+}
+
+export interface IndustryGroupingPayload {
+  jobTitleName: string;
+  industryName: string;
+}
+
+export interface CredentialWeightPayload {
+  credentialId: string;
+  attachments: CredentialAttachment[];
+}
+
+export type ReviewQueueItemPayload =
+  | { type: 'skill_extraction'; data: SkillExtractionPayload }
+  | { type: 'skill_merge'; data: SkillMergePayload }
+  | { type: 'hierarchy_proposal'; data: HierarchyProposalPayload }
+  | { type: 'industry_grouping'; data: IndustryGroupingPayload }
+  | { type: 'credential_weight'; data: CredentialWeightPayload };
+
+export type ReviewQueueItemType = ReviewQueueItemPayload['type'];
+
+export interface ReviewQueueItem {
+  id: string;
+  type: ReviewQueueItemType;
+  payload:
+    | SkillExtractionPayload
+    | SkillMergePayload
+    | HierarchyProposalPayload
+    | IndustryGroupingPayload
+    | CredentialWeightPayload;
+  sourceJobDescriptionIds: string[] | null;
+  status: 'pending' | 'accepted' | 'rejected' | 'edited';
+  createdAt: number;
+}
+
+export interface Settings {
+  apiProvider: 'anthropic' | 'openai' | 'gemini' | 'ollama';
+  apiKey: string;
+  concurrency: number;
+  scaleFactor: number;
+  costEstimates: {
+    totalUsd: number;
+    totalTokens: number;
+  };
+}
+
+// LLM pipeline types
+export interface RawSkill {
+  phrase: string;
+  suggestedCanonical: string;
+  suggestedParent: string | null;
+}
+
+export interface ExtractionResult {
+  rawSkills: RawSkill[];
+  jobDescriptionId: string;
+  summary?: JobDescription['summary'];
+}
+
+export interface DedupResult {
+  merges: Array<{
+    keepId: string | null;
+    newCanonicalName: string;
+    newAliases: string[];
+    phrasesToMerge: string[];
+  }>;
+  hierarchyProposals: Array<{
+    childName: string;
+    parentName: string;
+  }>;
+  industryGroupings: Array<{
+    jobTitleName: string;
+    industryName: string;
+  }>;
+}
+
+export interface WeightProposal {
+  attachments: CredentialAttachment[];
+}
+
+// Tree computed types
+export interface SkillTreeNode {
+  skillId: string;
+  jobTitleId: string;
+  size: number;       // frequency × SCALE_FACTOR
+  frequency: number;  // [0, 1]
+  fillPct: number;    // [0, 1]
+  children: SkillTreeNode[];
+}
+
+export interface JobTitleTreeNode {
+  jobTitleId: string;
+  industryId: string | null;
+  skillNodes: SkillTreeNode[];
+  fillPct: number;
+  jdCount: number;
+}
+
+// Export/import schema
+export interface ExportSchema {
+  schemaVersion: number;
+  exportedAt: number;
+  jobDescriptions: JobDescription[];
+  skills: Skill[];
+  skillMentions: SkillMention[];
+  jobTitles: JobTitle[];
+  industries: Industry[];
+  credentials: Credential[];
+  reviewQueue: ReviewQueueItem[];
+  settings: Omit<Settings, 'apiKey'>; // never export the API key
+}
