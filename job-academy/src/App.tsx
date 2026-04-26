@@ -20,6 +20,9 @@ const ReviewQueue = lazy(() =>
 const SettingsPanel = lazy(() =>
   import('./components/settings/SettingsPanel').then((m) => ({ default: m.SettingsPanel })),
 );
+const ReviewsView = lazy(() =>
+  import('./components/reviews/ReviewsView').then((m) => ({ default: m.ReviewsView })),
+);
 
 function RouteFallback() {
   return (
@@ -31,6 +34,7 @@ const NAV_ITEMS = [
   { id: 'tree', label: 'Tree' },
   { id: 'queue', label: 'JDs' },
   { id: 'review', label: 'Review' },
+  { id: 'reviews', label: 'Study' },
   { id: 'settings', label: 'Settings' },
 ] as const;
 
@@ -43,6 +47,7 @@ export function App() {
   const { load: loadSettings, settings, loaded: settingsLoaded } = useSettingsStore();
   const { load: loadQueue, reviewItems, jds } = useQueueStore();
   const { load: loadTree } = useTreeStore();
+  const credentials = useTreeStore((s) => s.credentials);
   const { activeView, setActiveView } = useUIStore();
   const undo = useUndoStore((s) => s.undo);
   const undoSize = useUndoStore((s) => s.entries.length);
@@ -106,6 +111,9 @@ export function App() {
 
   const pendingReview = reviewItems.filter((i) => i.status === 'pending').length;
   const pendingParse = jds.filter((jd) => jd.status === 'pending').length;
+  const dueReviews = credentials.filter(
+    (c) => c.reviewState !== null && c.reviewState.nextReviewAt !== null && c.reviewState.nextReviewAt <= Date.now(),
+  ).length;
 
   return (
     <div className="h-screen flex flex-col bg-zinc-950 text-zinc-100 overflow-hidden">
@@ -113,7 +121,13 @@ export function App() {
         <span className="text-sm font-bold text-indigo-400 mr-4">Job Academy</span>
         {NAV_ITEMS.map(({ id, label }) => {
           const badge =
-            id === 'review' ? pendingReview : id === 'queue' ? pendingParse : 0;
+            id === 'review'
+              ? pendingReview
+              : id === 'queue'
+                ? pendingParse
+                : id === 'reviews'
+                  ? dueReviews
+                  : 0;
           return (
             <button
               key={id}
@@ -158,6 +172,11 @@ export function App() {
           {activeView === 'review' && (
             <div className="flex-1 overflow-y-auto">
               <ReviewQueue />
+            </div>
+          )}
+          {activeView === 'reviews' && (
+            <div className="flex-1 overflow-y-auto">
+              <ReviewsView />
             </div>
           )}
           {activeView === 'settings' && (

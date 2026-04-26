@@ -5,6 +5,8 @@ import { useSettingsStore } from '../../../store/settings-store';
 import { useUIStore } from '../../../store/ui-store';
 import { Button } from '../../shared/Button';
 import { proposeCredentialWeightsAsReview } from '../../../utils/pipeline';
+import { ReviewSessionModal, reviewLabel } from '../../reviews/ReviewSessionModal';
+import { isDue } from '../../../utils/sm2';
 
 interface Props {
   credentialId: string;
@@ -12,12 +14,13 @@ interface Props {
 }
 
 export function CredentialPanel({ credentialId, onClose }: Props) {
-  const { credentials, skills, toggleComplete, updateCredential, deleteCredential } = useTreeStore();
+  const { credentials, skills, toggleComplete, updateCredential, deleteCredential, setReviewEnrolment } = useTreeStore();
   const { reloadReviewItems } = useQueueStore();
   const { settings, addCost } = useSettingsStore();
   const { setActiveView } = useUIStore();
   const [proposing, setProposing] = useState(false);
   const [proposeErr, setProposeErr] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState(false);
 
   const cred = credentials.find((c) => c.id === credentialId);
   if (!cred) return null;
@@ -102,6 +105,50 @@ export function CredentialPanel({ credentialId, onClose }: Props) {
         </Button>
         {proposeErr && <span className="text-xs text-red-400">{proposeErr}</span>}
       </div>
+
+      {/* §12 SM-2 spaced review */}
+      <div className="space-y-2 bg-zinc-800/50 border border-zinc-700 rounded p-3">
+        <div className="flex items-center justify-between">
+          <h4 className="text-xs text-zinc-400 uppercase tracking-wider">Spaced Review</h4>
+          <label className="flex items-center gap-1.5 text-xs text-zinc-400 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={cred.reviewState !== null}
+              onChange={(e) => void setReviewEnrolment(credentialId, e.target.checked)}
+            />
+            <span>{cred.reviewState !== null ? 'Enrolled' : 'Not enrolled'}</span>
+          </label>
+        </div>
+        {cred.reviewState && (
+          <>
+            <div
+              className={`text-sm ${
+                isDue(cred.reviewState) ? 'text-amber-300' : 'text-zinc-300'
+              }`}
+            >
+              {reviewLabel(cred)}
+            </div>
+            <p className="text-xs text-zinc-500 font-mono">
+              ef {cred.reviewState.easeFactor.toFixed(2)} · reps {cred.reviewState.repetitions} · interval {cred.reviewState.interval}d
+            </p>
+            <Button variant="primary" size="sm" onClick={() => setReviewing(true)}>
+              Review now
+            </Button>
+          </>
+        )}
+        {cred.reviewState === null && (
+          <p className="text-xs text-zinc-500">
+            Mark this credential complete (or tick "Enrolled") to start spaced review.
+          </p>
+        )}
+      </div>
+
+      {reviewing && (
+        <ReviewSessionModal
+          credentialId={credentialId}
+          onClose={() => setReviewing(false)}
+        />
+      )}
 
       {attachedSkills.length > 0 && (
         <div className="space-y-2">

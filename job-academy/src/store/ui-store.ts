@@ -12,7 +12,7 @@ interface UIStore {
   selectedNode: SelectedNode | null;
   collapseLevel: CollapseLevel;
   sidePanelOpen: boolean;
-  activeView: 'tree' | 'queue' | 'review' | 'settings' | 'onboarding';
+  activeView: 'tree' | 'queue' | 'review' | 'reviews' | 'settings' | 'onboarding';
   collapsedNodes: Set<string>;
 
   setSelectedNode: (node: SelectedNode | null) => void;

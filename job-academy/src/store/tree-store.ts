@@ -15,7 +15,10 @@ import {
   updateCredential as updateCredentialRow,
   deleteCredential as deleteCredentialRow,
   toggleCredentialComplete,
+  gradeReview as gradeReviewRow,
+  setReviewEnrolment as setReviewEnrolmentRow,
 } from '../storage/credentials';
+import type { QualityGrade } from '../utils/sm2';
 import { useUndoStore } from './undo-store';
 
 interface TreeStore {
@@ -44,6 +47,8 @@ interface TreeStore {
   updateCredential: (id: string, updates: Partial<Credential>) => Promise<void>;
   deleteCredential: (id: string) => Promise<void>;
   toggleComplete: (id: string) => Promise<void>;
+  gradeReview: (id: string, quality: QualityGrade | number) => Promise<void>;
+  setReviewEnrolment: (id: string, enrolled: boolean) => Promise<void>;
 
   addJobTitle: (name: string, industryId?: string | null) => Promise<JobTitle>;
   updateJobTitle: (id: string, updates: Partial<JobTitle>) => Promise<void>;
@@ -166,24 +171,41 @@ export const useTreeStore = create<TreeStore>((set, get) => ({
           : `Mark "${before.name}" complete`,
         invert: async () => {
           await toggleCredentialComplete(id);
-          set((s) => ({
-            credentials: s.credentials.map((c) =>
-              c.id === id
-                ? { ...c, completed: before.completed, completedAt: before.completedAt }
-                : c,
-            ),
-          }));
+          // Re-read to capture the post-undo reviewState (auto-enrol may have set it)
+          const fresh = await db.credentials.get(id);
+          if (fresh) {
+            set((s) => ({
+              credentials: s.credentials.map((c) => (c.id === id ? fresh : c)),
+            }));
+          }
         },
       });
     }
     await toggleCredentialComplete(id);
+    const fresh = await db.credentials.get(id);
+    if (fresh) {
+      set((s) => ({
+        credentials: s.credentials.map((c) => (c.id === id ? fresh : c)),
+      }));
+    }
+  },
+
+  async gradeReview(id, quality) {
+    const updated = await gradeReviewRow(id, quality);
+    if (!updated) return;
     set((s) => ({
-      credentials: s.credentials.map((c) =>
-        c.id === id
-          ? { ...c, completed: !c.completed, completedAt: !c.completed ? Date.now() : null }
-          : c,
-      ),
+      credentials: s.credentials.map((c) => (c.id === id ? updated : c)),
     }));
+  },
+
+  async setReviewEnrolment(id, enrolled) {
+    await setReviewEnrolmentRow(id, enrolled);
+    const fresh = await db.credentials.get(id);
+    if (fresh) {
+      set((s) => ({
+        credentials: s.credentials.map((c) => (c.id === id ? fresh : c)),
+      }));
+    }
   },
 
   async addJobTitle(name, industryId = null) {

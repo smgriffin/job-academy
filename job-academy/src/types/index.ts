@@ -60,6 +60,14 @@ export interface CredentialAttachment {
   weight: number;
 }
 
+export interface ReviewState {
+  easeFactor: number;
+  interval: number;
+  repetitions: number;
+  lastReviewedAt: number | null;
+  nextReviewAt: number | null;
+}
+
 export interface Credential {
   id: string;
   name: string;
@@ -69,6 +77,7 @@ export interface Credential {
   completed: boolean;
   completedAt: number | null;
   manuallyAdded: boolean;
+  reviewState: ReviewState | null;
   schemaVersion: number;
 }
 

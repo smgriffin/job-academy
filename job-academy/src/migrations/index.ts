@@ -6,12 +6,10 @@
 
 import { db } from '../storage/db';
 
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 export type Migration<T> = (record: T) => T;
 
-// Tables that carry a schemaVersion. Settings is excluded — it's a singleton with
-// independent forward-compat handling.
 const VERSIONED_TABLES = [
   'jobDescriptions',
   'skills',
@@ -20,12 +18,25 @@ const VERSIONED_TABLES = [
 
 type VersionedTable = (typeof VERSIONED_TABLES)[number];
 
-// Per-version-bump migration registry. Index N is the migration from N → N+1.
-// Empty for v1 (initial release). Future bumps add entries here.
-const migrations: Record<VersionedTable, Migration<unknown>[]> = {
-  jobDescriptions: [],
-  skills: [],
-  credentials: [],
+// Per-version-bump migration registry, keyed by the FROM version.
+// migrations[table][N] = the migration that takes a vN record to v(N+1).
+const migrations: Record<VersionedTable, Record<number, Migration<unknown>>> = {
+  jobDescriptions: {
+    // v1 → v2: no-op (jobDescriptions schema unchanged when SM-2 was added)
+    1: (record) => ({ ...(record as object), schemaVersion: 2 }) as unknown,
+  },
+  skills: {
+    1: (record) => ({ ...(record as object), schemaVersion: 2 }) as unknown,
+  },
+  credentials: {
+    // v1 → v2: add reviewState (default null — credentials only enter spaced
+    // review on first completion; existing data is unaffected)
+    1: (record) => ({
+      ...(record as object),
+      reviewState: null,
+      schemaVersion: 2,
+    }) as unknown,
+  },
 };
 
 export class MigrationError extends Error {

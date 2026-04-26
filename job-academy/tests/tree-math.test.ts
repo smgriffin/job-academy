@@ -63,7 +63,8 @@ function makeCredential(
     completed,
     completedAt: completed ? Date.now() : null,
     manuallyAdded: true,
-    schemaVersion: 1,
+    reviewState: null,
+    schemaVersion: 2,
   };
 }
 
