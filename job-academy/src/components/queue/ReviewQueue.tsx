@@ -5,6 +5,7 @@ import {
   applySkillMerge,
   applyHierarchyProposal,
   applyIndustryGrouping,
+  applyJobTitleMerge,
   applyCredentialWeight,
 } from '../../utils/pipeline';
 import { ReviewItemCard } from './ReviewItemCard';
@@ -13,6 +14,7 @@ import type {
   SkillMergePayload,
   HierarchyProposalPayload,
   IndustryGroupingPayload,
+  JobTitleMergePayload,
   CredentialWeightPayload,
 } from '../../types';
 
@@ -38,6 +40,9 @@ export function ReviewQueue() {
           break;
         case 'industry_grouping':
           await applyIndustryGrouping(item.payload as IndustryGroupingPayload);
+          break;
+        case 'job_title_merge':
+          await applyJobTitleMerge(item.payload as JobTitleMergePayload);
           break;
         case 'credential_weight':
           await applyCredentialWeight(item.payload as CredentialWeightPayload);

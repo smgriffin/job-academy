@@ -15,6 +15,7 @@ const TYPE_LABELS: Record<ReviewQueueItem['type'], string> = {
   skill_merge: 'Skill Merge',
   hierarchy_proposal: 'Hierarchy Proposal',
   industry_grouping: 'Industry Grouping',
+  job_title_merge: 'Job Title Cluster',
   credential_weight: 'Credential Weight',
 };
 

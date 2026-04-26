@@ -14,12 +14,14 @@ import type {
   JobDescription,
   Skill,
   Credential,
+  JobTitle,
   ReviewQueueItem,
   ExtractionResult,
   SkillMergePayload,
   SkillExtractionPayload,
   HierarchyProposalPayload,
   IndustryGroupingPayload,
+  JobTitleMergePayload,
   CredentialWeightPayload,
 } from '../types';
 import { createProvider } from '../llm';
@@ -327,6 +329,109 @@ export async function applyIndustryGrouping(
   const jobTitle = await ensureJobTitleByName(payload.jobTitleName);
   await linkJobTitleToIndustry(jobTitle.id, industry.id);
   return { jobTitleId: jobTitle.id, industryId: industry.id };
+}
+
+// Cluster all current source titles (from JobTitle rows + any orphan strings
+// in jd.userMetadata.jobTitle) into review-queued merge proposals.
+export async function proposeJobTitleClustering(
+  settings: import('../types').Settings,
+  onUsage: (usage: import('../llm/types').Usage) => void,
+): Promise<ReviewQueueItem[]> {
+  const provider = await createProvider(settings);
+
+  const [jobTitles, jds] = await Promise.all([
+    db.jobTitles.toArray(),
+    db.jobDescriptions.toArray(),
+  ]);
+  const titleSet = new Set<string>();
+  for (const jt of jobTitles) titleSet.add(jt.name.trim());
+  for (const jd of jds) titleSet.add(jd.userMetadata.jobTitle.trim());
+  const sourceTitles = Array.from(titleSet).filter((t) => t.length > 0);
+  if (sourceTitles.length < 2) return [];
+
+  const { value, usage } = await retryLLM(() => provider.clusterJobTitles(sourceTitles), 2);
+  onUsage(usage);
+
+  const now = Date.now();
+  const items: ReviewQueueItem[] = value.clusters
+    // Skip clusters that wouldn't change anything: a single source title that
+    // already matches the canonical name and has no proposed aliases.
+    .filter((c) => c.aliases.length > 0 || !sourceTitles.includes(c.canonicalName) || true)
+    .map<ReviewQueueItem>((c) => {
+      const sources = Array.from(new Set([c.canonicalName, ...c.aliases]))
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      return {
+        id: uuidv4(),
+        type: 'job_title_merge',
+        payload: { canonicalName: c.canonicalName.trim(), sourceTitles: sources } satisfies JobTitleMergePayload,
+        sourceJobDescriptionIds: null,
+        status: 'pending',
+        createdAt: now,
+      };
+    })
+    // Drop trivial single-source clusters where canonical equals the only source.
+    .filter((item) => {
+      const p = item.payload as JobTitleMergePayload;
+      return p.sourceTitles.length > 1 || p.sourceTitles[0] !== p.canonicalName;
+    });
+
+  if (items.length > 0) await db.reviewQueue.bulkAdd(items);
+  return items;
+}
+
+// Apply an accepted job_title_merge: ensure one canonical JobTitle row, fold
+// alias names into it, retag every JD whose userMetadata.jobTitle matches a
+// source title, and delete orphaned JobTitle rows.
+export async function applyJobTitleMerge(payload: JobTitleMergePayload): Promise<JobTitle> {
+  const allTitles = await db.jobTitles.toArray();
+  const norm = (s: string) => s.trim().toLowerCase();
+  const sourceSet = new Set(payload.sourceTitles.map(norm));
+
+  // Pick the canonical JobTitle row: prefer an existing one whose name matches
+  // payload.canonicalName; otherwise any existing source row; otherwise create.
+  const matchByCanonical = allTitles.find((jt) => norm(jt.name) === norm(payload.canonicalName));
+  const matchBySource = allTitles.find((jt) => sourceSet.has(norm(jt.name)));
+  let canonical: JobTitle;
+  if (matchByCanonical) {
+    canonical = matchByCanonical;
+  } else if (matchBySource) {
+    canonical = matchBySource;
+    await db.jobTitles.update(canonical.id, { name: payload.canonicalName });
+    canonical = { ...canonical, name: payload.canonicalName };
+  } else {
+    canonical = await ensureJobTitleByName(payload.canonicalName);
+  }
+
+  // Merge aliases: union of existing aliases + every source title (except the
+  // canonical name itself).
+  const aliasSet = new Set<string>(canonical.aliases ?? []);
+  for (const src of payload.sourceTitles) {
+    if (norm(src) !== norm(canonical.name)) aliasSet.add(src);
+  }
+  const aliases = Array.from(aliasSet);
+  await db.jobTitles.update(canonical.id, { aliases });
+  canonical = { ...canonical, aliases };
+
+  // Retag every JD whose userMetadata.jobTitle is one of the source titles.
+  const jds = await db.jobDescriptions.toArray();
+  for (const jd of jds) {
+    if (sourceSet.has(norm(jd.userMetadata.jobTitle)) && jd.userMetadata.jobTitle !== canonical.name) {
+      await db.jobDescriptions.update(jd.id, {
+        userMetadata: { ...jd.userMetadata, jobTitle: canonical.name },
+      });
+    }
+  }
+
+  // Delete orphan JobTitle rows for the non-canonical sources.
+  for (const jt of allTitles) {
+    if (jt.id === canonical.id) continue;
+    if (sourceSet.has(norm(jt.name))) {
+      await db.jobTitles.delete(jt.id);
+    }
+  }
+
+  return canonical;
 }
 
 export async function applyCredentialWeight(

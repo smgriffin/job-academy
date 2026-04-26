@@ -212,9 +212,11 @@ export const useTreeStore = create<TreeStore>((set, get) => ({
     const jt: JobTitle = {
       id: newId(),
       name,
+      aliases: [],
       industryId,
       description: null,
       manuallyAdded: true,
+      schemaVersion: 3,
     };
     await db.jobTitles.add(jt);
     set((s) => ({ jobTitles: [...s.jobTitles, jt] }));

@@ -13,9 +13,11 @@ export async function ensureJobTitleByName(name: string): Promise<JobTitle> {
   const created: JobTitle = {
     id: uuidv4(),
     name: trimmed,
+    aliases: [],
     industryId: null,
     description: null,
     manuallyAdded: false,
+    schemaVersion: 3,
   };
   await db.jobTitles.add(created);
   return created;

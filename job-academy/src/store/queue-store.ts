@@ -29,6 +29,9 @@ interface QueueStore {
   acceptReviewItem: (id: string) => Promise<void>;
   rejectReviewItem: (id: string) => Promise<void>;
   editReviewItem: (id: string, payload: ReviewQueueItem['payload']) => Promise<void>;
+  // Drop a single phrase from a skill_extraction item AND scrub it from any
+  // pending skill_merge items so the phrase doesn't leak through accept.
+  removeRawSkill: (extractionItemId: string, phrase: string) => Promise<void>;
   clearCompletedReviewItems: () => Promise<void>;
 }
 
@@ -163,6 +166,50 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
       reviewItems: s.reviewItems.map((item) =>
         item.id === id ? { ...item, payload, status: 'edited' as const } : item,
       ),
+    }));
+  },
+
+  async removeRawSkill(extractionItemId, phrase) {
+    const items = get().reviewItems;
+    const target = items.find((i) => i.id === extractionItemId);
+    if (!target || target.type !== 'skill_extraction') return;
+
+    const payload = target.payload as import('../types').SkillExtractionPayload;
+    const filteredRaw = payload.rawSkills.filter((s) => s.phrase !== phrase);
+    const newExtractionPayload: import('../types').SkillExtractionPayload = {
+      ...payload,
+      rawSkills: filteredRaw,
+    };
+    await db.reviewQueue.update(extractionItemId, { payload: newExtractionPayload });
+
+    // Scrub the phrase from every pending skill_merge item that referenced it.
+    // If a merge ends up with no phrases left, mark it rejected.
+    const pendingMerges = items.filter(
+      (i) => i.type === 'skill_merge' && i.status === 'pending',
+    );
+    const scrubbedMerges: ReviewQueueItem[] = [];
+    for (const m of pendingMerges) {
+      const mp = m.payload as import('../types').SkillMergePayload;
+      if (!mp.phrasesToMerge.includes(phrase)) continue;
+      const phrasesToMerge = mp.phrasesToMerge.filter((p) => p !== phrase);
+      const phraseSources = { ...mp.phraseSources };
+      delete phraseSources[phrase];
+      if (phrasesToMerge.length === 0) {
+        await db.reviewQueue.update(m.id, { status: 'rejected' });
+        scrubbedMerges.push({ ...m, status: 'rejected' });
+      } else {
+        const newPayload = { ...mp, phrasesToMerge, phraseSources };
+        await db.reviewQueue.update(m.id, { payload: newPayload });
+        scrubbedMerges.push({ ...m, payload: newPayload });
+      }
+    }
+
+    set((s) => ({
+      reviewItems: s.reviewItems.map((item) => {
+        if (item.id === extractionItemId) return { ...item, payload: newExtractionPayload };
+        const scrubbed = scrubbedMerges.find((sm) => sm.id === item.id);
+        return scrubbed ?? item;
+      }),
     }));
   },
 

@@ -6,7 +6,7 @@
 
 import { db } from '../storage/db';
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 export type Migration<T> = (record: T) => T;
 
@@ -14,6 +14,7 @@ const VERSIONED_TABLES = [
   'jobDescriptions',
   'skills',
   'credentials',
+  'jobTitles',
 ] as const;
 
 type VersionedTable = (typeof VERSIONED_TABLES)[number];
@@ -22,11 +23,14 @@ type VersionedTable = (typeof VERSIONED_TABLES)[number];
 // migrations[table][N] = the migration that takes a vN record to v(N+1).
 const migrations: Record<VersionedTable, Record<number, Migration<unknown>>> = {
   jobDescriptions: {
-    // v1 → v2: no-op (jobDescriptions schema unchanged when SM-2 was added)
+    // v1 → v2: no-op (schema unchanged when SM-2 was added)
     1: (record) => ({ ...(record as object), schemaVersion: 2 }) as unknown,
+    // v2 → v3: no-op (schema unchanged when JobTitle.aliases was added)
+    2: (record) => ({ ...(record as object), schemaVersion: 3 }) as unknown,
   },
   skills: {
     1: (record) => ({ ...(record as object), schemaVersion: 2 }) as unknown,
+    2: (record) => ({ ...(record as object), schemaVersion: 3 }) as unknown,
   },
   credentials: {
     // v1 → v2: add reviewState (default null — credentials only enter spaced
@@ -35,6 +39,16 @@ const migrations: Record<VersionedTable, Record<number, Migration<unknown>>> = {
       ...(record as object),
       reviewState: null,
       schemaVersion: 2,
+    }) as unknown,
+    2: (record) => ({ ...(record as object), schemaVersion: 3 }) as unknown,
+  },
+  jobTitles: {
+    // JobTitle didn't carry schemaVersion until v3. We treat any legacy row
+    // (no schemaVersion) as v2; the migration normalises and adds aliases.
+    2: (record) => ({
+      ...(record as object),
+      aliases: ((record as { aliases?: string[] }).aliases ?? []),
+      schemaVersion: 3,
     }) as unknown,
   },
 };
@@ -98,7 +112,13 @@ export async function runMigrations(): Promise<{ migrated: number }> {
   let migrated = 0;
   for (const table of VERSIONED_TABLES) {
     const all = await db.table<VersionedRecord>(table).toArray();
-    for (const record of all) {
+    for (const raw of all) {
+      // jobTitles didn't carry a schemaVersion field before v3 — treat any
+      // pre-existing row without one as v2 so the v2→v3 migration runs.
+      const record =
+        table === 'jobTitles' && typeof raw.schemaVersion !== 'number'
+          ? { ...raw, schemaVersion: 2 }
+          : raw;
       if (record.schemaVersion === CURRENT_SCHEMA_VERSION) continue;
       const next = migrateRecord(record, table);
       await db.table(table).put(next);

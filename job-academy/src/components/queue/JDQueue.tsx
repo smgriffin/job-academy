@@ -4,7 +4,7 @@ import { useSettingsStore } from '../../store/settings-store';
 import { useTreeStore } from '../../store/tree-store';
 import { useUIStore } from '../../store/ui-store';
 import { Button } from '../shared/Button';
-import { runPipeline } from '../../utils/pipeline';
+import { runPipeline, proposeJobTitleClustering } from '../../utils/pipeline';
 import type { PipelineProgress } from '../../utils/pipeline';
 import type { JobDescription } from '../../types';
 import { MIN_JDS_FOR_BRANCH } from '../../tree/math';
@@ -23,6 +23,8 @@ export function JDQueue() {
   const [pipelineProgress, setPipelineProgress] = useState<PipelineProgress | null>(null);
   const [running, setRunning] = useState(false);
   const [degradedIds, setDegradedIds] = useState<Set<string>>(new Set());
+  const [clustering, setClustering] = useState(false);
+  const [clusterStatus, setClusterStatus] = useState<string | null>(null);
 
   const byTitle = jds.reduce<Record<string, JobDescription[]>>((acc, jd) => {
     const title = jd.userMetadata.jobTitle;
@@ -63,6 +65,30 @@ export function JDQueue() {
     setShowConfirm(true);
   }
 
+  async function handleClusterTitles() {
+    if (!settings.apiKey) {
+      setClusterStatus('Configure an API key in Settings first.');
+      return;
+    }
+    setClustering(true);
+    setClusterStatus(null);
+    try {
+      const items = await proposeJobTitleClustering(settings, (u) =>
+        void addCost(u.usd, u.inputTokens + u.outputTokens),
+      );
+      await Promise.all([reloadJDs(), reloadReviewItems()]);
+      if (items.length === 0) {
+        setClusterStatus('No clusters proposed — titles already look distinct.');
+      } else {
+        setActiveView('review');
+      }
+    } catch (err) {
+      setClusterStatus(err instanceof Error ? err.message : String(err));
+    } finally {
+      setClustering(false);
+    }
+  }
+
   return (
     <div className="max-w-3xl mx-auto p-6 space-y-6">
       <div className="flex items-center justify-between">
@@ -78,8 +104,22 @@ export function JDQueue() {
           >
             {running ? 'Parsing…' : `Parse ${pendingCount} pending`}
           </Button>
+          <Button
+            variant="ghost"
+            onClick={() => void handleClusterTitles()}
+            disabled={clustering || !settings.apiKey || jds.length < 2}
+            title="Ask the LLM to group similar job titles (review-queued)"
+          >
+            {clustering ? 'Clustering…' : 'Cluster titles'}
+          </Button>
         </div>
       </div>
+
+      {clusterStatus && (
+        <p className="text-xs text-amber-300 bg-amber-400/10 border border-amber-400/30 rounded p-2">
+          {clusterStatus}
+        </p>
+      )}
 
       {pipelineProgress && running && (
         <div className="bg-zinc-800 rounded-lg p-4 space-y-2">

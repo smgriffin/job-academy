@@ -43,9 +43,13 @@ export interface SkillMention {
 export interface JobTitle {
   id: string;
   name: string;
+  // Source titles that map to this canonical (e.g. "Sr. SWE", "Senior Backend
+  // Engineer"). Populated by the LLM clustering action or manually edited.
+  aliases: string[];
   industryId: string | null;
   description: string | null;
   manuallyAdded: boolean;
+  schemaVersion: number;
 }
 
 export interface Industry {
@@ -109,6 +113,15 @@ export interface IndustryGroupingPayload {
   industryName: string;
 }
 
+export interface JobTitleMergePayload {
+  // The user-facing canonical title. Either an existing JobTitle's name or a
+  // newly-proposed name from the LLM.
+  canonicalName: string;
+  // Source titles that should fold into the canonical. Includes the canonical
+  // name itself if it appeared in the JD set.
+  sourceTitles: string[];
+}
+
 export interface CredentialWeightPayload {
   credentialId: string;
   attachments: CredentialAttachment[];
@@ -119,6 +132,7 @@ export type ReviewQueueItemPayload =
   | { type: 'skill_merge'; data: SkillMergePayload }
   | { type: 'hierarchy_proposal'; data: HierarchyProposalPayload }
   | { type: 'industry_grouping'; data: IndustryGroupingPayload }
+  | { type: 'job_title_merge'; data: JobTitleMergePayload }
   | { type: 'credential_weight'; data: CredentialWeightPayload };
 
 export type ReviewQueueItemType = ReviewQueueItemPayload['type'];
@@ -131,6 +145,7 @@ export interface ReviewQueueItem {
     | SkillMergePayload
     | HierarchyProposalPayload
     | IndustryGroupingPayload
+    | JobTitleMergePayload
     | CredentialWeightPayload;
   sourceJobDescriptionIds: string[] | null;
   status: 'pending' | 'accepted' | 'rejected' | 'edited';
@@ -180,6 +195,13 @@ export interface DedupResult {
 
 export interface WeightProposal {
   attachments: CredentialAttachment[];
+}
+
+export interface JobTitleClusterResult {
+  clusters: Array<{
+    canonicalName: string;
+    aliases: string[];
+  }>;
 }
 
 // Tree computed types

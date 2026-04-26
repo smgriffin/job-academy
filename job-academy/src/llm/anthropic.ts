@@ -7,14 +7,17 @@ import type {
   ExtractionResult,
   DedupResult,
   WeightProposal,
+  JobTitleClusterResult,
 } from '../types';
 import { buildExtractionPrompt } from '../prompts/extract';
 import { buildDedupePrompt } from '../prompts/dedupe';
 import { buildWeightProposalPrompt } from '../prompts/hierarchy';
+import { buildClusterTitlesPrompt } from '../prompts/cluster-titles';
 import {
   ExtractionResponseSchema,
   DedupeResponseSchema,
   WeightResponseSchema,
+  ClusterTitlesResponseSchema,
 } from './schemas';
 import { parseLLMJSON } from './parse';
 
@@ -128,6 +131,13 @@ export function createAnthropicProvider(apiKey: string): LLMProvider {
         },
         usage,
       };
+    },
+
+    async clusterJobTitles(sourceTitles: string[]): Promise<LLMResponse<JobTitleClusterResult>> {
+      const prompt = buildClusterTitlesPrompt(sourceTitles);
+      const { content, usage } = await callClaude(apiKey, prompt);
+      const parsed = parseLLMJSON(content, ClusterTitlesResponseSchema, 'anthropic');
+      return { value: parsed, usage };
     },
   };
 }

@@ -60,6 +60,16 @@ export const WeightResponseSchema = z.object({
   ),
 });
 
+export const ClusterTitlesResponseSchema = z.object({
+  clusters: z.array(
+    z.object({
+      canonicalName: z.string(),
+      aliases: z.array(z.string()).default([]),
+    }),
+  ),
+});
+
 export type ExtractionResponse = z.infer<typeof ExtractionResponseSchema>;
 export type DedupeResponse = z.infer<typeof DedupeResponseSchema>;
 export type WeightResponse = z.infer<typeof WeightResponseSchema>;
+export type ClusterTitlesResponse = z.infer<typeof ClusterTitlesResponseSchema>;

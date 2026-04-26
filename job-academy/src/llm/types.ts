@@ -1,4 +1,4 @@
-import type { JobDescription, Skill, Credential, ExtractionResult, DedupResult, WeightProposal } from '../types';
+import type { JobDescription, Skill, Credential, ExtractionResult, DedupResult, WeightProposal, JobTitleClusterResult } from '../types';
 
 export interface CostEstimate {
   tokens: number;
@@ -36,6 +36,9 @@ export interface LLMProvider {
     credential: Credential,
     skills: Skill[],
   ): Promise<LLMResponse<WeightProposal>>;
+  clusterJobTitles(
+    sourceTitles: string[],
+  ): Promise<LLMResponse<JobTitleClusterResult>>;
 }
 
 export class LLMError extends Error {

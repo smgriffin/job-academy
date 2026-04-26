@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ExportSchema, ReviewQueueItem } from '../types';
 import { db } from '../storage/db';
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 export async function exportData(settings: { apiProvider: string; scaleFactor: number; concurrency: number }): Promise<ExportSchema> {
   const [jobDescriptions, skills, skillMentions, jobTitles, industries, credentials, reviewQueue] =
@@ -90,9 +90,13 @@ const ExportSchemaValidator = z.object({
   jobTitles: z.array(z.object({
     id: z.string(),
     name: z.string(),
+    // aliases + schemaVersion are optional in import for v2-or-older exports;
+    // the migration runner backfills on load.
+    aliases: z.array(z.string()).optional(),
     industryId: z.string().nullable(),
     description: z.string().nullable(),
     manuallyAdded: z.boolean(),
+    schemaVersion: z.number().optional(),
   })),
   industries: z.array(z.object({
     id: z.string(),
@@ -128,7 +132,7 @@ const ExportSchemaValidator = z.object({
   })),
   reviewQueue: z.array(z.object({
     id: z.string(),
-    type: z.enum(['skill_extraction', 'skill_merge', 'hierarchy_proposal', 'industry_grouping', 'credential_weight']),
+    type: z.enum(['skill_extraction', 'skill_merge', 'hierarchy_proposal', 'industry_grouping', 'job_title_merge', 'credential_weight']),
     payload: z.record(z.string(), z.unknown()),
     sourceJobDescriptionIds: z.array(z.string()).nullable(),
     status: z.enum(['pending', 'accepted', 'rejected', 'edited']),
@@ -182,7 +186,13 @@ export async function importData(json: string): Promise<void> {
       }))),
       db.skills.bulkAdd(data.skills),
       db.skillMentions.bulkAdd(data.skillMentions),
-      db.jobTitles.bulkAdd(data.jobTitles),
+      db.jobTitles.bulkAdd(
+        data.jobTitles.map((jt) => ({
+          ...jt,
+          aliases: jt.aliases ?? [],
+          schemaVersion: jt.schemaVersion ?? 3,
+        })),
+      ),
       db.industries.bulkAdd(data.industries),
       db.credentials.bulkAdd(
         data.credentials.map((c) => ({ ...c, reviewState: c.reviewState ?? null })),
