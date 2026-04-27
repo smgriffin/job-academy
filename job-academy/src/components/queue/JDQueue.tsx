@@ -13,7 +13,7 @@ import { JDCard } from './JDCard';
 import { AddJDModal } from './AddJDModal';
 
 export function JDQueue() {
-  const { jds, addJD, deleteJD, reloadJDs, reloadReviewItems } = useQueueStore();
+  const { jds, addJD, deleteJD, reloadJDs, reloadReviewItems, resetJDsForReparse } = useQueueStore();
   const { settings, addCost } = useSettingsStore();
   const { load: reloadTree } = useTreeStore();
   const { setActiveView } = useUIStore();
@@ -35,7 +35,24 @@ export function JDQueue() {
 
   const pendingJDs = jds.filter((jd) => jd.status === 'pending');
   const pendingCount = pendingJDs.length;
+  const reparseTargets = jds.filter(
+    (jd) => jd.status === 'parsed' || jd.status === 'reviewed' || jd.status === 'failed',
+  );
   const existingTitles = Array.from(new Set(jds.map((jd) => jd.userMetadata.jobTitle)));
+
+  async function handleReparseAll() {
+    if (reparseTargets.length === 0) return;
+    if (
+      !confirm(
+        `Reset ${reparseTargets.length} JD${reparseTargets.length === 1 ? '' : 's'} to pending and re-run the pipeline?\n\n` +
+          `This drops existing skill mentions for those JDs and any pending merge proposals — so existing skills lose those JDs as evidence — then re-extracts via the LLM (cost-confirmed). Use this to recover from a bad earlier run.`,
+      )
+    ) {
+      return;
+    }
+    await resetJDsForReparse(reparseTargets.map((jd) => jd.id));
+    // After reset they're pending; the user clicks Parse to actually run.
+  }
 
   async function runActualParse() {
     setRunning(true);
@@ -111,6 +128,14 @@ export function JDQueue() {
             title="Ask the LLM to group similar job titles (review-queued)"
           >
             {clustering ? 'Clustering…' : 'Cluster titles'}
+          </Button>
+          <Button
+            variant="ghost"
+            onClick={() => void handleReparseAll()}
+            disabled={running || reparseTargets.length === 0}
+            title="Reset all parsed JDs to pending (drops existing mentions). Then click Parse."
+          >
+            Re-parse all ({reparseTargets.length})
           </Button>
         </div>
       </div>

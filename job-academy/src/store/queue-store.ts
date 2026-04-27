@@ -25,6 +25,11 @@ interface QueueStore {
   updateJD: (id: string, updates: Partial<JobDescription>) => Promise<void>;
   deleteJD: (id: string) => Promise<void>;
 
+  // Reset already-parsed JDs back to 'pending' so the pipeline picks them up
+  // again. Clears their SkillMentions, extractedSkillIds, and any pending
+  // review items that referenced them.
+  resetJDsForReparse: (ids: string[]) => Promise<void>;
+
   addReviewItems: (items: Omit<ReviewQueueItem, 'id' | 'createdAt' | 'status'>[]) => Promise<void>;
   acceptReviewItem: (id: string) => Promise<void>;
   rejectReviewItem: (id: string) => Promise<void>;
@@ -100,6 +105,50 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
     }
     await deleteJobDescription(id);
     set((s) => ({ jds: s.jds.filter((j) => j.id !== id) }));
+  },
+
+  async resetJDsForReparse(ids) {
+    const idSet = new Set(ids);
+    if (idSet.size === 0) return;
+
+    // 1. Reset JD records: status → 'pending', clear extractedSkillIds, drop summary.
+    for (const id of idSet) {
+      await db.jobDescriptions.update(id, {
+        status: 'pending',
+        extractedSkillIds: [],
+        parsedAt: null,
+        summary: null,
+      });
+    }
+
+    // 2. Drop SkillMentions for those JDs.
+    for (const id of idSet) {
+      await db.skillMentions.where('jobDescriptionId').equals(id).delete();
+    }
+
+    // 3. Clear any pending review items that referenced these JDs. Other
+    //    items (hierarchy_proposal, industry_grouping, job_title_merge, accepted
+    //    items) are left alone.
+    const pending = await db.reviewQueue.toArray();
+    const stale = pending.filter(
+      (item) =>
+        item.status === 'pending' &&
+        (item.type === 'skill_extraction' || item.type === 'skill_merge') &&
+        (item.sourceJobDescriptionIds?.some((jdId) => idSet.has(jdId)) ?? false),
+    );
+    if (stale.length > 0) {
+      await db.reviewQueue.bulkDelete(stale.map((s) => s.id));
+    }
+
+    // 4. Sync stores.
+    set((s) => ({
+      jds: s.jds.map((jd) =>
+        idSet.has(jd.id)
+          ? { ...jd, status: 'pending' as const, extractedSkillIds: [], parsedAt: null, summary: null }
+          : jd,
+      ),
+      reviewItems: s.reviewItems.filter((item) => !stale.some((st) => st.id === item.id)),
+    }));
   },
 
   async addReviewItems(items) {
