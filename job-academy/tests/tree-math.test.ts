@@ -31,17 +31,20 @@ function makeJD(id: string, jobTitle: string, status: JobDescription['status'] =
 }
 
 function makeSkill(id: string, options: Partial<Skill> = {}): Skill {
-  return {
+  const base: Skill = {
     id,
     canonicalName: id,
     aliases: [],
     parentSkillId: null,
     description: null,
     manuallyAdded: false,
+    reviewState: null,
+    completed: false,
+    completedAt: null,
     createdAt: 0,
-    schemaVersion: 1,
-    ...options,
+    schemaVersion: 4,
   };
+  return { ...base, ...options };
 }
 
 function makeMention(skillId: string, jobDescriptionId: string): SkillMention {
@@ -63,8 +66,7 @@ function makeCredential(
     completed,
     completedAt: completed ? Date.now() : null,
     manuallyAdded: true,
-    reviewState: null,
-    schemaVersion: 2,
+    schemaVersion: 4,
   };
 }
 

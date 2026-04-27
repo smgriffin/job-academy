@@ -12,6 +12,10 @@ export interface SkillNodeData {
   manuallyAdded: boolean;
   hasChildren: boolean;
   scaleFactor: number;
+  // §12 v2 — review pass count (0 for non-leaf or completed); drives the faint
+  // outer ring whose opacity scales with log10(1 + passes) / log10(50).
+  passes: number;
+  completed: boolean;
   [key: string]: unknown;
 }
 
@@ -21,6 +25,13 @@ function fillToColor(fillPct: number): string {
   const l = Math.round(55 - fillPct * 20); // 55% → 35% lightness
   const s = Math.round(30 + fillPct * 60); // 30% → 90% saturation
   return `hsl(240, ${s}%, ${l}%)`;
+}
+
+// Faint review-pass ring opacity. Logarithmic scale so 1→5 passes is visibly
+// meaningful and 50+ passes still looks distinct without ever maxing out.
+function passRingOpacity(passes: number): number {
+  if (passes <= 0) return 0;
+  return Math.min(1, Math.log10(1 + passes) / Math.log10(50));
 }
 
 export const SkillNode = memo(function SkillNode({
@@ -50,6 +61,18 @@ export const SkillNode = memo(function SkillNode({
         className="absolute inset-0"
         style={{ overflow: 'visible' }}
       >
+        {/* Review-pass ring — faint outer halo whose opacity grows with reps */}
+        {!d.completed && d.passes > 0 && (
+          <circle
+            cx={radius}
+            cy={radius}
+            r={radius + 3}
+            fill="none"
+            stroke="#a5b4fc"
+            strokeWidth={1.5}
+            opacity={0.15 + passRingOpacity(d.passes) * 0.55}
+          />
+        )}
         {/* Background circle */}
         <circle
           cx={radius}

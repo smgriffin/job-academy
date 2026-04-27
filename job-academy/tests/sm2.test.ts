@@ -1,12 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import {
-  applySM2,
+  applySessionGrade,
   newReviewState,
   isDue,
   daysUntilDue,
+  isLeeched,
   MIN_EF,
   DEFAULT_EF,
   MS_PER_DAY,
+  LEECH_THRESHOLD,
 } from '../src/utils/sm2';
 
 const NOW = 1_700_000_000_000;
@@ -17,71 +19,89 @@ describe('newReviewState', () => {
     expect(s.easeFactor).toBe(DEFAULT_EF);
     expect(s.interval).toBe(0);
     expect(s.repetitions).toBe(0);
+    expect(s.consecutiveAgains).toBe(0);
     expect(s.nextReviewAt).toBe(NOW);
   });
 });
 
-describe('applySM2 — pass progression', () => {
-  it('first pass sets interval=1', () => {
-    const s = applySM2(newReviewState(NOW), 4, NOW);
+describe('applySessionGrade — Pass progression', () => {
+  it('first pass sets interval to 1 day', () => {
+    const s = applySessionGrade(newReviewState(NOW), 'pass', NOW);
     expect(s.interval).toBe(1);
     expect(s.repetitions).toBe(1);
     expect(s.nextReviewAt).toBe(NOW + MS_PER_DAY);
   });
 
-  it('second pass sets interval=6', () => {
-    let s = applySM2(newReviewState(NOW), 4, NOW);
-    s = applySM2(s, 4, NOW);
-    expect(s.interval).toBe(6);
+  it('second pass sets interval to 4 days (tighter than textbook 6)', () => {
+    let s = applySessionGrade(newReviewState(NOW), 'pass', NOW);
+    s = applySessionGrade(s, 'pass', NOW);
+    expect(s.interval).toBe(4);
     expect(s.repetitions).toBe(2);
   });
 
   it('third+ pass uses interval × easeFactor', () => {
-    let s = applySM2(newReviewState(NOW), 4, NOW); // i=1
-    s = applySM2(s, 4, NOW); // i=6
-    const beforeEf = s.easeFactor;
-    s = applySM2(s, 4, NOW); // i=round(6 * ef)
-    expect(s.interval).toBe(Math.round(6 * beforeEf));
+    let s = applySessionGrade(newReviewState(NOW), 'pass', NOW); // i=1
+    s = applySessionGrade(s, 'pass', NOW); // i=4
+    const ef = s.easeFactor;
+    s = applySessionGrade(s, 'pass', NOW); // i=round(4 * ef)
+    expect(s.interval).toBe(Math.round(4 * ef));
     expect(s.repetitions).toBe(3);
+  });
+
+  it('pass leaves easeFactor unchanged', () => {
+    let s = applySessionGrade(newReviewState(NOW), 'pass', NOW);
+    s = applySessionGrade(s, 'pass', NOW);
+    expect(s.easeFactor).toBe(DEFAULT_EF);
+  });
+
+  it('pass resets consecutiveAgains to 0', () => {
+    let s = applySessionGrade(newReviewState(NOW), 'again', NOW);
+    s = applySessionGrade(s, 'again', NOW);
+    expect(s.consecutiveAgains).toBe(2);
+    s = applySessionGrade(s, 'pass', NOW);
+    expect(s.consecutiveAgains).toBe(0);
   });
 });
 
-describe('applySM2 — fail behaviour', () => {
-  it('resets repetitions and sets interval=1 on failure', () => {
-    let s = applySM2(newReviewState(NOW), 5, NOW);
-    s = applySM2(s, 5, NOW); // up to 6
-    s = applySM2(s, 0, NOW); // forgot
+describe('applySessionGrade — Again behaviour', () => {
+  it('halves the interval, does NOT reset to 1 day', () => {
+    // Build up to a 30-day interval.
+    let s = applySessionGrade(newReviewState(NOW), 'pass', NOW);
+    s = applySessionGrade(s, 'pass', NOW); // i=4
+    s = { ...s, interval: 30 };           // simulate further progression
+    s = applySessionGrade(s, 'again', NOW);
+    expect(s.interval).toBe(15);
+  });
+
+  it('floors interval at 1 day even when previous was tiny', () => {
+    let s = applySessionGrade(newReviewState(NOW), 'pass', NOW); // i=1
+    s = applySessionGrade(s, 'again', NOW);
     expect(s.interval).toBe(1);
+  });
+
+  it('decrements repetitions, floored at 0', () => {
+    let s = applySessionGrade(newReviewState(NOW), 'pass', NOW);
+    s = applySessionGrade(s, 'pass', NOW);
+    expect(s.repetitions).toBe(2);
+    s = applySessionGrade(s, 'again', NOW);
+    expect(s.repetitions).toBe(1);
+    s = applySessionGrade(s, 'again', NOW);
+    s = applySessionGrade(s, 'again', NOW);
     expect(s.repetitions).toBe(0);
   });
 
-  it('still adjusts ease factor on failure', () => {
-    const s = applySM2(newReviewState(NOW), 0, NOW);
-    expect(s.easeFactor).toBeLessThan(DEFAULT_EF);
-  });
-});
-
-describe('applySM2 — ease factor', () => {
-  it('floors ease factor at MIN_EF', () => {
-    let s = newReviewState(NOW);
-    for (let i = 0; i < 50; i++) s = applySM2(s, 0, NOW);
+  it('drops easeFactor by 0.15 per Again, floored at MIN_EF', () => {
+    let s = applySessionGrade(newReviewState(NOW), 'again', NOW);
+    expect(s.easeFactor).toBeCloseTo(DEFAULT_EF - 0.15, 5);
+    for (let i = 0; i < 50; i++) s = applySessionGrade(s, 'again', NOW);
     expect(s.easeFactor).toBe(MIN_EF);
   });
 
-  it('quality 5 nudges ease factor up by 0.1', () => {
-    const s = applySM2(newReviewState(NOW), 5, NOW);
-    expect(s.easeFactor).toBeCloseTo(DEFAULT_EF + 0.1, 5);
-  });
-
-  it('quality 4 leaves ease factor unchanged (delta=0)', () => {
-    const s = applySM2(newReviewState(NOW), 4, NOW);
-    expect(s.easeFactor).toBeCloseTo(DEFAULT_EF, 5);
-  });
-
-  it('quality 3 lowers ease factor slightly', () => {
-    const s = applySM2(newReviewState(NOW), 3, NOW);
-    expect(s.easeFactor).toBeLessThan(DEFAULT_EF);
-    expect(s.easeFactor).toBeGreaterThan(MIN_EF);
+  it('increments consecutiveAgains', () => {
+    let s = applySessionGrade(newReviewState(NOW), 'again', NOW);
+    expect(s.consecutiveAgains).toBe(1);
+    s = applySessionGrade(s, 'again', NOW);
+    expect(s.consecutiveAgains).toBe(2);
   });
 });
 
@@ -91,15 +111,31 @@ describe('isDue / daysUntilDue', () => {
     expect(daysUntilDue(null, NOW)).toBe(Infinity);
   });
 
-  it('fresh state is due', () => {
+  it('fresh state is due immediately', () => {
     expect(isDue(newReviewState(NOW), NOW)).toBe(true);
-    expect(daysUntilDue(newReviewState(NOW), NOW)).toBe(0);
   });
 
-  it('after a pass, state is not due until interval elapses', () => {
-    const s = applySM2(newReviewState(NOW), 4, NOW);
+  it('after a pass, not due until interval elapses', () => {
+    const s = applySessionGrade(newReviewState(NOW), 'pass', NOW);
     expect(isDue(s, NOW)).toBe(false);
     expect(isDue(s, NOW + MS_PER_DAY)).toBe(true);
-    expect(daysUntilDue(s, NOW)).toBe(1);
+  });
+});
+
+describe('isLeeched', () => {
+  it('false until consecutiveAgains hits LEECH_THRESHOLD', () => {
+    let s: ReturnType<typeof newReviewState> = newReviewState(NOW);
+    for (let i = 0; i < LEECH_THRESHOLD - 1; i++) s = applySessionGrade(s, 'again', NOW);
+    expect(isLeeched(s)).toBe(false);
+    s = applySessionGrade(s, 'again', NOW);
+    expect(isLeeched(s)).toBe(true);
+  });
+
+  it('clears as soon as a Pass arrives', () => {
+    let s: ReturnType<typeof newReviewState> = newReviewState(NOW);
+    for (let i = 0; i < LEECH_THRESHOLD; i++) s = applySessionGrade(s, 'again', NOW);
+    expect(isLeeched(s)).toBe(true);
+    s = applySessionGrade(s, 'pass', NOW);
+    expect(isLeeched(s)).toBe(false);
   });
 });

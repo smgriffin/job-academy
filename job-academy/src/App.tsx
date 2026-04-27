@@ -20,8 +20,8 @@ const ReviewQueue = lazy(() =>
 const SettingsPanel = lazy(() =>
   import('./components/settings/SettingsPanel').then((m) => ({ default: m.SettingsPanel })),
 );
-const ReviewsView = lazy(() =>
-  import('./components/reviews/ReviewsView').then((m) => ({ default: m.ReviewsView })),
+const StudyView = lazy(() =>
+  import('./components/reviews/StudyView').then((m) => ({ default: m.StudyView })),
 );
 
 function RouteFallback() {
@@ -47,7 +47,7 @@ export function App() {
   const { load: loadSettings, settings, loaded: settingsLoaded } = useSettingsStore();
   const { load: loadQueue, reviewItems, jds } = useQueueStore();
   const { load: loadTree } = useTreeStore();
-  const credentials = useTreeStore((s) => s.credentials);
+  const skills = useTreeStore((s) => s.skills);
   const { activeView, setActiveView } = useUIStore();
   const undo = useUndoStore((s) => s.undo);
   const undoSize = useUndoStore((s) => s.entries.length);
@@ -111,8 +111,14 @@ export function App() {
 
   const pendingReview = reviewItems.filter((i) => i.status === 'pending').length;
   const pendingParse = jds.filter((jd) => jd.status === 'pending').length;
-  const dueReviews = credentials.filter(
-    (c) => c.reviewState !== null && c.reviewState.nextReviewAt !== null && c.reviewState.nextReviewAt <= Date.now(),
+  // Due leaves: skills not completed, with reviewState whose nextReviewAt has passed.
+  const now = Date.now();
+  const dueReviews = skills.filter(
+    (s) =>
+      !s.completed &&
+      s.reviewState !== null &&
+      s.reviewState.nextReviewAt !== null &&
+      s.reviewState.nextReviewAt <= now,
   ).length;
 
   return (
@@ -176,7 +182,7 @@ export function App() {
           )}
           {activeView === 'reviews' && (
             <div className="flex-1 overflow-y-auto">
-              <ReviewsView />
+              <StudyView />
             </div>
           )}
           {activeView === 'settings' && (

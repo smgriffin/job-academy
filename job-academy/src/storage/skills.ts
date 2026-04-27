@@ -2,7 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { db } from './db';
 import type { Skill, SkillMention } from '../types';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 4;
 
 export async function addSkill(
   canonicalName: string,
@@ -15,6 +15,11 @@ export async function addSkill(
     parentSkillId: options.parentSkillId ?? null,
     description: options.description ?? null,
     manuallyAdded: options.manuallyAdded ?? false,
+    // SRS auto-enrolment is decided at the store layer based on leaf-ness;
+    // a brand-new skill defaults to no review state until it's confirmed leaf.
+    reviewState: null,
+    completed: false,
+    completedAt: null,
     createdAt: Date.now(),
     schemaVersion: SCHEMA_VERSION,
   };

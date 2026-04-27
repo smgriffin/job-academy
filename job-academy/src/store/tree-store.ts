@@ -15,11 +15,10 @@ import {
   updateCredential as updateCredentialRow,
   deleteCredential as deleteCredentialRow,
   toggleCredentialComplete,
-  gradeReview as gradeReviewRow,
-  setReviewEnrolment as setReviewEnrolmentRow,
 } from '../storage/credentials';
-import type { QualityGrade } from '../utils/sm2';
 import { useUndoStore } from './undo-store';
+import { isLeafSkill } from '../tree/math';
+import { applySessionGrade, newReviewState, type SessionGrade } from '../utils/sm2';
 
 interface TreeStore {
   skills: Skill[];
@@ -37,6 +36,10 @@ interface TreeStore {
   ) => Promise<Skill>;
   updateSkill: (id: string, updates: Partial<Skill>) => Promise<void>;
   deleteSkill: (id: string) => Promise<void>;
+  // Skill-level SRS (CLAUDE.md §12 v2). Auto-enrolment is handled by load().
+  gradeSkill: (id: string, grade: SessionGrade) => Promise<void>;
+  markSkillComplete: (id: string) => Promise<void>;
+  unmarkSkillComplete: (id: string) => Promise<void>;
 
   addCredential: (
     name: string,
@@ -47,8 +50,6 @@ interface TreeStore {
   updateCredential: (id: string, updates: Partial<Credential>) => Promise<void>;
   deleteCredential: (id: string) => Promise<void>;
   toggleComplete: (id: string) => Promise<void>;
-  gradeReview: (id: string, quality: QualityGrade | number) => Promise<void>;
-  setReviewEnrolment: (id: string, enrolled: boolean) => Promise<void>;
 
   addJobTitle: (name: string, industryId?: string | null) => Promise<JobTitle>;
   updateJobTitle: (id: string, updates: Partial<JobTitle>) => Promise<void>;
@@ -62,6 +63,22 @@ interface TreeStore {
 
 function newId(): string {
   return uuidv4();
+}
+
+// BFS down the parentSkillId graph to find every descendant of a skill.
+function collectDescendantIds(rootId: string, allSkills: Skill[]): string[] {
+  const out: string[] = [];
+  const queue = [rootId];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const child of allSkills) {
+      if (child.parentSkillId === cur) {
+        out.push(child.id);
+        queue.push(child.id);
+      }
+    }
+  }
+  return out;
 }
 
 export const useTreeStore = create<TreeStore>((set, get) => ({
@@ -80,7 +97,30 @@ export const useTreeStore = create<TreeStore>((set, get) => ({
       db.jobTitles.toArray(),
       db.industries.toArray(),
     ]);
-    set({ skills, skillMentions, credentials, jobTitles, industries, loaded: true });
+
+    // Auto-enrol leaf skills in SRS (§12 v2). A leaf is a skill no other skill
+    // names as parent. Non-leaves and completed skills don't need a reviewState.
+    // Idempotent: only adds when one doesn't exist.
+    const enrolUpdates: Skill[] = [];
+    for (const sk of skills) {
+      if (sk.completed) continue;
+      const isLeaf = isLeafSkill(sk, skills);
+      if (isLeaf && sk.reviewState === null) {
+        const next = { ...sk, reviewState: newReviewState() };
+        await db.skills.update(sk.id, { reviewState: next.reviewState });
+        enrolUpdates.push(next);
+      } else if (!isLeaf && sk.reviewState !== null) {
+        // Stopped being a leaf (someone parented to it) — drop the schedule.
+        const next = { ...sk, reviewState: null };
+        await db.skills.update(sk.id, { reviewState: null });
+        enrolUpdates.push(next);
+      }
+    }
+    const reconciled = enrolUpdates.length
+      ? skills.map((sk) => enrolUpdates.find((u) => u.id === sk.id) ?? sk)
+      : skills;
+
+    set({ skills: reconciled, skillMentions, credentials, jobTitles, industries, loaded: true });
   },
 
   async addSkill(canonicalName, options = {}) {
@@ -117,6 +157,85 @@ export const useTreeStore = create<TreeStore>((set, get) => ({
     set((s) => ({
       skills: s.skills.filter((sk) => sk.id !== id),
       skillMentions: s.skillMentions.filter((m) => m.skillId !== id),
+    }));
+  },
+
+  async gradeSkill(id, grade) {
+    const before = get().skills.find((s) => s.id === id);
+    if (!before || !before.reviewState) return;
+    const nextState = applySessionGrade(before.reviewState, grade);
+    await updateSkillRow(id, { reviewState: nextState });
+    set((s) => ({
+      skills: s.skills.map((sk) => (sk.id === id ? { ...sk, reviewState: nextState } : sk)),
+    }));
+    // Undo: restore the prior review state
+    useUndoStore.getState().push({
+      label: `Grade "${before.canonicalName}" ${grade}`,
+      invert: async () => {
+        await updateSkillRow(id, { reviewState: before.reviewState });
+        set((s) => ({
+          skills: s.skills.map((sk) =>
+            sk.id === id ? { ...sk, reviewState: before.reviewState } : sk,
+          ),
+        }));
+      },
+    });
+  },
+
+  async markSkillComplete(id) {
+    const all = get().skills;
+    const target = all.find((s) => s.id === id);
+    if (!target) return;
+    // Cascade: BFS over descendants by parentSkillId.
+    const descendants = collectDescendantIds(id, all);
+    const affected = [target, ...descendants.map((did) => all.find((s) => s.id === did)!).filter(Boolean)];
+    const completedAt = Date.now();
+    const previous = affected.map((s) => ({ id: s.id, completed: s.completed, completedAt: s.completedAt, reviewState: s.reviewState }));
+
+    for (const s of affected) {
+      await updateSkillRow(s.id, { completed: true, completedAt, reviewState: null });
+    }
+    set((state) => ({
+      skills: state.skills.map((sk) =>
+        affected.some((a) => a.id === sk.id)
+          ? { ...sk, completed: true, completedAt, reviewState: null }
+          : sk,
+      ),
+    }));
+
+    useUndoStore.getState().push({
+      label: `Mark "${target.canonicalName}" complete${descendants.length ? ` (+${descendants.length} descendants)` : ''}`,
+      invert: async () => {
+        for (const p of previous) {
+          await updateSkillRow(p.id, {
+            completed: p.completed,
+            completedAt: p.completedAt,
+            reviewState: p.reviewState,
+          });
+        }
+        set((state) => ({
+          skills: state.skills.map((sk) => {
+            const p = previous.find((pp) => pp.id === sk.id);
+            return p ? { ...sk, ...p } : sk;
+          }),
+        }));
+      },
+    });
+  },
+
+  async unmarkSkillComplete(id) {
+    const all = get().skills;
+    const target = all.find((s) => s.id === id);
+    if (!target) return;
+    // Only un-mark the target itself — don't auto-uncomplete descendants the
+    // user may have separately confirmed.
+    const isLeaf = isLeafSkill(target, all);
+    const fresh = isLeaf ? newReviewState() : null;
+    await updateSkillRow(id, { completed: false, completedAt: null, reviewState: fresh });
+    set((state) => ({
+      skills: state.skills.map((sk) =>
+        sk.id === id ? { ...sk, completed: false, completedAt: null, reviewState: fresh } : sk,
+      ),
     }));
   },
 
@@ -190,23 +309,6 @@ export const useTreeStore = create<TreeStore>((set, get) => ({
     }
   },
 
-  async gradeReview(id, quality) {
-    const updated = await gradeReviewRow(id, quality);
-    if (!updated) return;
-    set((s) => ({
-      credentials: s.credentials.map((c) => (c.id === id ? updated : c)),
-    }));
-  },
-
-  async setReviewEnrolment(id, enrolled) {
-    await setReviewEnrolmentRow(id, enrolled);
-    const fresh = await db.credentials.get(id);
-    if (fresh) {
-      set((s) => ({
-        credentials: s.credentials.map((c) => (c.id === id ? fresh : c)),
-      }));
-    }
-  },
 
   async addJobTitle(name, industryId = null) {
     const jt: JobTitle = {

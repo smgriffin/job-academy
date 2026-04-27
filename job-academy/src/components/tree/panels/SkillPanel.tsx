@@ -13,14 +13,31 @@ interface Props {
 }
 
 export function SkillPanel({ skillId, onClose }: Props) {
-  const { skills, credentials, skillMentions, toggleComplete, updateSkill, deleteSkill } =
-    useTreeStore();
+  const {
+    skills,
+    credentials,
+    skillMentions,
+    toggleComplete,
+    updateSkill,
+    deleteSkill,
+    markSkillComplete,
+    unmarkSkillComplete,
+  } = useTreeStore();
   const { jds } = useQueueStore();
   const { settings } = useSettingsStore();
   const [showAddCred, setShowAddCred] = useState(false);
 
   const skill = skills.find((s) => s.id === skillId);
   if (!skill) return null;
+
+  const descendantCount = skills.filter((s) => {
+    let cur = s.parentSkillId;
+    while (cur) {
+      if (cur === skillId) return true;
+      cur = skills.find((p) => p.id === cur)?.parentSkillId ?? null;
+    }
+    return false;
+  }).length;
 
   const attachedCreds = credentials.filter((c) =>
     c.attachments.some((a) => a.skillId === skillId),
@@ -121,6 +138,38 @@ export function SkillPanel({ skillId, onClose }: Props) {
 
         {attachedCreds.length === 0 && (
           <p className="text-xs text-zinc-600">No credentials attached yet.</p>
+        )}
+      </div>
+
+      <div className="space-y-2 bg-zinc-800/50 border border-zinc-700 rounded p-3">
+        <h4 className="text-xs text-zinc-400 uppercase tracking-wider">Mastery</h4>
+        {skill.completed ? (
+          <>
+            <p className="text-sm text-emerald-300">
+              Marked complete{skill.completedAt ? ` on ${new Date(skill.completedAt).toLocaleDateString()}` : ''}.
+            </p>
+            <Button variant="secondary" size="sm" onClick={() => void unmarkSkillComplete(skillId)}>
+              Un-mark complete
+            </Button>
+          </>
+        ) : (
+          <>
+            <p className="text-xs text-zinc-500">
+              Marks this skill complete and removes it from spaced review.
+              {descendantCount > 0 && ` Cascades down to ${descendantCount} descendant skill${descendantCount === 1 ? '' : 's'}.`}
+            </p>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                if (descendantCount === 0 || confirm(`This will mark ${descendantCount} descendant skill${descendantCount === 1 ? '' : 's'} complete too. Continue?`)) {
+                  void markSkillComplete(skillId);
+                }
+              }}
+            >
+              Mark complete
+            </Button>
+          </>
         )}
       </div>
 

@@ -7,7 +7,6 @@ export interface CredentialNodeData {
   completed: boolean;
   weight: number;
   manuallyAdded: boolean;
-  reviewDue: boolean;
   [key: string]: unknown;
 }
 
@@ -20,13 +19,6 @@ export const CredentialNode = memo(function CredentialNode({ data, selected }: N
       } ${selected ? 'ring-2 ring-indigo-400' : ''}`}
     >
       <Handle type="target" position={Position.Top} className="opacity-0" />
-      {d.reviewDue && (
-        <span
-          className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-zinc-900"
-          title="Spaced-review due"
-          aria-label="Review due"
-        />
-      )}
       <div className="flex items-center justify-center gap-1">
         <span
           className={`inline-block w-2.5 h-2.5 rounded-full shrink-0 ${

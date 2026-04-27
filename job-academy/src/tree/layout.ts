@@ -28,7 +28,6 @@ import {
   getSkillsForJobTitle,
 } from './math';
 import { sizeToRadius, MIN_SKILL_RADIUS } from './sizing';
-import { isDue } from '../utils/sm2';
 
 const LEVEL_GAP_Y = 140;
 const NODE_GAP_X = 24;
@@ -325,6 +324,10 @@ function renderSkillRow(
         manuallyAdded: skill.manuallyAdded,
         hasChildren,
         scaleFactor: opts.scaleFactor,
+        // Review-pass ring inputs (CLAUDE.md §12 v2). Non-leaves and completed
+        // skills get 0 / false respectively so the ring doesn't render for them.
+        passes: skill.reviewState?.repetitions ?? 0,
+        completed: skill.completed,
       },
     });
 
@@ -368,7 +371,6 @@ function renderCredentialRow(
         completed: cred.completed,
         weight: attachment?.weight ?? 0,
         manuallyAdded: cred.manuallyAdded,
-        reviewDue: isDue(cred.reviewState),
       },
     });
     state.edges.push({

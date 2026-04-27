@@ -6,7 +6,7 @@
 
 import { db } from '../storage/db';
 
-export const CURRENT_SCHEMA_VERSION = 3;
+export const CURRENT_SCHEMA_VERSION = 4;
 
 export type Migration<T> = (record: T) => T;
 
@@ -27,29 +27,44 @@ const migrations: Record<VersionedTable, Record<number, Migration<unknown>>> = {
     1: (record) => ({ ...(record as object), schemaVersion: 2 }) as unknown,
     // v2 → v3: no-op (schema unchanged when JobTitle.aliases was added)
     2: (record) => ({ ...(record as object), schemaVersion: 3 }) as unknown,
+    // v3 → v4: no-op (schema unchanged when SRS moved from credentials to skills)
+    3: (record) => ({ ...(record as object), schemaVersion: 4 }) as unknown,
   },
   skills: {
     1: (record) => ({ ...(record as object), schemaVersion: 2 }) as unknown,
     2: (record) => ({ ...(record as object), schemaVersion: 3 }) as unknown,
+    // v3 → v4: SRS host moves from credentials to skills. Backfill the new
+    // fields; auto-enrolment of leaf skills happens at runtime, not migration.
+    3: (record) => ({
+      ...(record as object),
+      reviewState: null,
+      completed: false,
+      completedAt: null,
+      schemaVersion: 4,
+    }) as unknown,
   },
   credentials: {
-    // v1 → v2: add reviewState (default null — credentials only enter spaced
-    // review on first completion; existing data is unaffected)
+    // v1 → v2: add reviewState (was a v1 mistake — see v4 migration)
     1: (record) => ({
       ...(record as object),
       reviewState: null,
       schemaVersion: 2,
     }) as unknown,
     2: (record) => ({ ...(record as object), schemaVersion: 3 }) as unknown,
+    // v3 → v4: strip reviewState; credentials are evidence, not flashcards.
+    3: (record) => {
+      const { reviewState: _drop, ...rest } = record as { reviewState?: unknown };
+      return { ...rest, schemaVersion: 4 } as unknown;
+    },
   },
   jobTitles: {
-    // JobTitle didn't carry schemaVersion until v3. We treat any legacy row
-    // (no schemaVersion) as v2; the migration normalises and adds aliases.
+    // JobTitle didn't carry schemaVersion until v3.
     2: (record) => ({
       ...(record as object),
       aliases: ((record as { aliases?: string[] }).aliases ?? []),
       schemaVersion: 3,
     }) as unknown,
+    3: (record) => ({ ...(record as object), schemaVersion: 4 }) as unknown,
   },
 };
 

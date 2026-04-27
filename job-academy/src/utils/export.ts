@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import type { ExportSchema, ReviewQueueItem } from '../types';
+import type { ExportSchema, ReviewQueueItem, Skill } from '../types';
 import { db } from '../storage/db';
 
-export const CURRENT_SCHEMA_VERSION = 3;
+export const CURRENT_SCHEMA_VERSION = 4;
 
 export async function exportData(settings: { apiProvider: string; scaleFactor: number; concurrency: number }): Promise<ExportSchema> {
   const [jobDescriptions, skills, skillMentions, jobTitles, industries, credentials, reviewQueue] =
@@ -78,6 +78,20 @@ const ExportSchemaValidator = z.object({
     parentSkillId: z.string().nullable(),
     description: z.string().nullable(),
     manuallyAdded: z.boolean(),
+    // v4 fields are optional in import for back-compat; backfilled on load.
+    reviewState: z
+      .object({
+        easeFactor: z.number(),
+        interval: z.number(),
+        repetitions: z.number(),
+        consecutiveAgains: z.number().optional(),
+        lastReviewedAt: z.number().nullable(),
+        nextReviewAt: z.number().nullable(),
+      })
+      .nullable()
+      .optional(),
+    completed: z.boolean().optional(),
+    completedAt: z.number().nullable().optional(),
     createdAt: z.number(),
     schemaVersion: z.number(),
   })),
@@ -116,18 +130,9 @@ const ExportSchemaValidator = z.object({
     completed: z.boolean(),
     completedAt: z.number().nullable(),
     manuallyAdded: z.boolean(),
-    // reviewState is optional in the import schema for back-compat with v1
-    // exports; the migration runner backfills `reviewState: null` on load.
-    reviewState: z
-      .object({
-        easeFactor: z.number(),
-        interval: z.number(),
-        repetitions: z.number(),
-        lastReviewedAt: z.number().nullable(),
-        nextReviewAt: z.number().nullable(),
-      })
-      .nullable()
-      .optional(),
+    // v3 had reviewState here; v4 strips it. Accept it on import for back-compat
+    // but silently drop it (the migration runner does the same on load).
+    reviewState: z.unknown().optional(),
     schemaVersion: z.number(),
   })),
   reviewQueue: z.array(z.object({
@@ -184,7 +189,14 @@ export async function importData(json: string): Promise<void> {
         ...jd,
         summary: jd.summary ?? null,
       }))),
-      db.skills.bulkAdd(data.skills),
+      db.skills.bulkAdd(
+        data.skills.map((sk) => ({
+          ...sk,
+          reviewState: (sk.reviewState ?? null) as Skill['reviewState'],
+          completed: sk.completed ?? false,
+          completedAt: sk.completedAt ?? null,
+        })),
+      ),
       db.skillMentions.bulkAdd(data.skillMentions),
       db.jobTitles.bulkAdd(
         data.jobTitles.map((jt) => ({
@@ -194,8 +206,12 @@ export async function importData(json: string): Promise<void> {
         })),
       ),
       db.industries.bulkAdd(data.industries),
+      // v3→v4 strips credential.reviewState — discard if present in the import.
       db.credentials.bulkAdd(
-        data.credentials.map((c) => ({ ...c, reviewState: c.reviewState ?? null })),
+        data.credentials.map((c) => {
+          const { reviewState: _drop, ...rest } = c as { reviewState?: unknown };
+          return rest as unknown as import('../types').Credential;
+        }),
       ),
       // Imported review-queue payloads are validated as Record<string, unknown>;
       // their concrete shape per type is re-validated at the accept site.

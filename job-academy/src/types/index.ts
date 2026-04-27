@@ -29,6 +29,13 @@ export interface Skill {
   parentSkillId: string | null;
   description: string | null;
   manuallyAdded: boolean;
+  // Spaced-review state. Null when the skill is non-leaf or marked complete
+  // (graduated from the schedule). Backfilled on auto-enrolment.
+  reviewState: ReviewState | null;
+  // Manual mastery flag. Cascades down to descendant skills when set.
+  // Completed skills exit the review schedule.
+  completed: boolean;
+  completedAt: number | null;
   createdAt: number;
   schemaVersion: number;
 }
@@ -68,6 +75,9 @@ export interface ReviewState {
   easeFactor: number;
   interval: number;
   repetitions: number;
+  // Count of consecutive "Again" grades since last "Pass". Used to silently
+  // deprioritise stuck items in the Study list (no badge, just sorts last).
+  consecutiveAgains: number;
   lastReviewedAt: number | null;
   nextReviewAt: number | null;
 }
@@ -81,7 +91,8 @@ export interface Credential {
   completed: boolean;
   completedAt: number | null;
   manuallyAdded: boolean;
-  reviewState: ReviewState | null;
+  // v3 had reviewState here as a v1 mistake (credentials are evidence, not
+  // flashcards). v4 migration strips it; SRS lives on Skill now.
   schemaVersion: number;
 }
 

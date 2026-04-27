@@ -159,6 +159,14 @@ export function getSkillsForJobTitle(
 }
 
 /**
+ * Leaf test: a skill is a leaf iff no other skill names it as parent.
+ * SRS attaches only to leaves (CLAUDE.md §12).
+ */
+export function isLeafSkill(skill: Skill, allSkills: Skill[]): boolean {
+  return !allSkills.some((s) => s.parentSkillId === skill.id);
+}
+
+/**
  * Compute fill percentage for a job title as the weighted average over its top-level skills.
  */
 export function computeJobTitleFillPct(
